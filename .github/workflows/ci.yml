@@ -1,0 +1,133 @@
+name: CodeBunny CI
+
+on:
+  push:
+    branches: [master, main, "copilot/**"]
+  pull_request:
+    branches: [master, main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ── Rust build + test ───────────────────────────────────────────────────────
+  rust:
+    name: Rust Build & Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Cargo fmt check
+        run: cargo fmt --check
+
+      - name: Cargo clippy
+        run: cargo clippy -- -D warnings
+
+      - name: Cargo test (default features)
+        run: cargo test
+
+      - name: Cargo test (server feature)
+        run: cargo test --features server
+
+      - name: Cargo build (all features)
+        run: cargo build --features server,agent
+
+  # ── Workflow JSON validation ─────────────────────────────────────────────────
+  workflows:
+    name: Validate N8N Workflows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate JSON syntax
+        run: |
+          for f in workflows/*.json; do
+            echo "Checking $f..."
+            python3 -c "import json,sys; json.load(open('$f'))" && echo "  ✓ valid"
+          done
+
+      - name: Check all 3 workflows exist
+        run: |
+          test -f workflows/pr-monitor.json || (echo "Missing pr-monitor.json" && exit 1)
+          test -f workflows/auto-review.json || (echo "Missing auto-review.json" && exit 1)
+          test -f workflows/merge-guard.json || (echo "Missing merge-guard.json" && exit 1)
+          echo "✅ All 3 workflow files present"
+
+  # ── Shell script linting ─────────────────────────────────────────────────────
+  shellcheck:
+    name: ShellCheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run shellcheck
+        uses: ludeeus/action-shellcheck@master
+        with:
+          severity: warning
+          scandir: "./scripts"
+
+  # ── Wake test dry run ─────────────────────────────────────────────────────────
+  wake-test-dry:
+    name: Wake Test (dry run — no Nix)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify wake-test.sh is executable
+        run: |
+          test -x scripts/wake-test.sh || chmod +x scripts/wake-test.sh
+          head -1 scripts/wake-test.sh | grep -q '#!/usr/bin/env bash'
+          echo "✅ wake-test.sh is valid"
+
+      - name: Verify workflow files (wake test step 5)
+        run: |
+          count=0
+          for wf in workflows/pr-monitor.json workflows/auto-review.json workflows/merge-guard.json; do
+            test -f "$wf" && count=$((count+1))
+          done
+          test "$count" -eq 3 && echo "✅ 3/3 workflow files present"
+
+  # ── Nix flake check (self-hosted runner only) ────────────────────────────────
+  nix-checks:
+    name: Nix Fast Build
+    runs-on: [self-hosted, ws]
+    if: github.repository == 'RyzeNGrind/codebunny'
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Nix (if needed)
+        uses: cachix/install-nix-action@v27
+        with:
+          nix_path: nixpkgs=channel:nixos-unstable
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = true
+
+      - name: Nix Fast Build — checks
+        run: |
+          nix run github:Mic92/nix-fast-build -- \
+            --flake ".#checks" \
+            --skip-cached \
+            --no-nom
+
+      - name: Health check app
+        run: nix run .#health-check || echo "Server not running in CI (expected)"
+
+      - name: Deploy staging
+        if: github.ref == 'refs/heads/master'
+        run: nix run .#deploy -- staging

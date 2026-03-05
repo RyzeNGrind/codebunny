@@ -1,0 +1,144 @@
+{
+  "name": "CodeBunny Merge Guard",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "merge-guard",
+        "options": {}
+      },
+      "name": "PR Check Event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "webhookId": "codebunny-merge-guard"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json[\"action\"]}}",
+              "operation": "equal",
+              "value2": "submitted"
+            },
+            {
+              "value1": "={{$json[\"review\"][\"state\"]}}",
+              "operation": "equal",
+              "value2": "approved"
+            }
+          ]
+        }
+      },
+      "name": "Check: Review Approved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [470, 300]
+    },
+    {
+      "parameters": {
+        "url": "=https://api.github.com/repos/{{$json[\"repository\"][\"full_name\"]}}/statuses/{{$json[\"pull_request\"][\"head\"][\"sha\"]}}",
+        "method": "GET",
+        "sendHeaders": true,
+        "headers": {
+          "Authorization": "=Bearer {{$env.GITHUB_TOKEN}}",
+          "Accept": "application/vnd.github.v3+json"
+        }
+      },
+      "name": "Fetch CI Statuses",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [690, 200]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json.filter(s => s.context === 'codebunny/review')[0]?.state}}",
+              "operation": "equal",
+              "value2": "success"
+            }
+          ]
+        }
+      },
+      "name": "Check: CodeBunny Passed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [910, 200]
+    },
+    {
+      "parameters": {
+        "url": "=https://api.github.com/repos/{{$node[\"PR Check Event\"].json[\"repository\"][\"full_name\"]}}/pulls/{{$node[\"PR Check Event\"].json[\"pull_request\"][\"number\"]}}/merge",
+        "method": "PUT",
+        "sendHeaders": true,
+        "headers": {
+          "Authorization": "=Bearer {{$env.GITHUB_TOKEN}}",
+          "Accept": "application/vnd.github.v3+json"
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "body": {
+          "commit_title": "Auto-merge: Review approved + CodeBunny checks passed",
+          "merge_method": "squash"
+        }
+      },
+      "name": "Auto-Merge PR",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1130, 200]
+    },
+    {
+      "parameters": {
+        "url": "=https://api.github.com/repos/{{$node[\"PR Check Event\"].json[\"repository\"][\"full_name\"]}}/issues/{{$node[\"PR Check Event\"].json[\"pull_request\"][\"number\"]}}/comments",
+        "method": "POST",
+        "sendHeaders": true,
+        "headers": {
+          "Authorization": "=Bearer {{$env.GITHUB_TOKEN}}",
+          "Accept": "application/vnd.github.v3+json"
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "body": {
+          "body": "🐰 **CodeBunny Merge Guard**: Cannot auto-merge — CodeBunny review check has not passed yet. Please wait for the review to complete."
+        }
+      },
+      "name": "Comment: Merge Blocked",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [1130, 400]
+    }
+  ],
+  "connections": {
+    "PR Check Event": {
+      "main": [
+        [{ "node": "Check: Review Approved?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Check: Review Approved?": {
+      "main": [
+        [{ "node": "Fetch CI Statuses", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Fetch CI Statuses": {
+      "main": [
+        [{ "node": "Check: CodeBunny Passed?", "type": "main", "index": 0 }]
+      ]
+    },
+    "Check: CodeBunny Passed?": {
+      "main": [
+        [{ "node": "Auto-Merge PR", "type": "main", "index": 0 }],
+        [{ "node": "Comment: Merge Blocked", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": ["codebunny", "merge-guard"],
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}
