@@ -1,0 +1,32 @@
+# Rust build artifacts
+/target/
+Cargo.lock
+
+# Nix build outputs
+result
+result-*
+.direnv/
+
+# Editor files
+.vscode/
+.idea/
+*.swp
+*~
+
+# Secrets (never commit)
+secrets/*.yaml
+secrets/*.json
+*.age
+*.pem
+*.key
+
+# Logs
+*.log
+/tmp/
+
+# n8n runtime data
+.n8n/
+
+# OS-specific
+.DS_Store
+Thumbs.db

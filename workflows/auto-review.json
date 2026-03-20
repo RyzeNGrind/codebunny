@@ -1,0 +1,124 @@
+{
+  "name": "CodeBunny Auto Review",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "auto-review",
+        "options": {}
+      },
+      "name": "Receive Review Request",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "webhookId": "codebunny-auto-review"
+    },
+    {
+      "parameters": {
+        "url": "=http://localhost:8080/review",
+        "method": "POST",
+        "sendBody": true,
+        "contentType": "json",
+        "body": {
+          "repo": "={{$json[\"body\"][\"repo\"]}}",
+          "pr": "={{$json[\"body\"][\"pr\"]}}",
+          "dry_run": "={{$json[\"body\"][\"dry_run\"] || false}}"
+        },
+        "options": {
+          "timeout": 120000
+        }
+      },
+      "name": "Route to LLM via CodeBunny",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [470, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json[\"status\"]}}",
+              "operation": "equal",
+              "value2": "ok"
+            }
+          ]
+        }
+      },
+      "name": "Check Review Status",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [690, 300]
+    },
+    {
+      "parameters": {
+        "url": "=https://api.github.com/repos/{{$node[\"Receive Review Request\"].json[\"body\"][\"repo\"]}}/statuses/{{$node[\"Receive Review Request\"].json[\"body\"][\"sha\"]}}",
+        "method": "POST",
+        "sendHeaders": true,
+        "headers": {
+          "Authorization": "=Bearer {{$env.GITHUB_TOKEN}}",
+          "Accept": "application/vnd.github.v3+json"
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "body": {
+          "state": "success",
+          "description": "CodeBunny review completed",
+          "context": "codebunny/review"
+        }
+      },
+      "name": "Post GitHub Status: Success",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [910, 200]
+    },
+    {
+      "parameters": {
+        "url": "=https://api.github.com/repos/{{$node[\"Receive Review Request\"].json[\"body\"][\"repo\"]}}/statuses/{{$node[\"Receive Review Request\"].json[\"body\"][\"sha\"]}}",
+        "method": "POST",
+        "sendHeaders": true,
+        "headers": {
+          "Authorization": "=Bearer {{$env.GITHUB_TOKEN}}",
+          "Accept": "application/vnd.github.v3+json"
+        },
+        "sendBody": true,
+        "contentType": "json",
+        "body": {
+          "state": "failure",
+          "description": "CodeBunny review failed",
+          "context": "codebunny/review"
+        }
+      },
+      "name": "Post GitHub Status: Failure",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [910, 400]
+    }
+  ],
+  "connections": {
+    "Receive Review Request": {
+      "main": [
+        [{ "node": "Route to LLM via CodeBunny", "type": "main", "index": 0 }]
+      ]
+    },
+    "Route to LLM via CodeBunny": {
+      "main": [
+        [{ "node": "Check Review Status", "type": "main", "index": 0 }]
+      ]
+    },
+    "Check Review Status": {
+      "main": [
+        [{ "node": "Post GitHub Status: Success", "type": "main", "index": 0 }],
+        [{ "node": "Post GitHub Status: Failure", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": ["codebunny", "llm", "github"],
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}

@@ -1,0 +1,135 @@
+{
+  "name": "CodeBunny PR Monitor",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "github-webhook",
+        "options": {}
+      },
+      "name": "GitHub Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 1,
+      "position": [250, 300],
+      "webhookId": "codebunny-pr-monitor"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json[\"action\"]}}",
+              "operation": "regex",
+              "value2": "^(opened|synchronize|reopened)$"
+            }
+          ],
+          "boolean": [
+            {
+              "value1": "={{$json[\"pull_request\"][\"draft\"]}}",
+              "value2": false
+            }
+          ]
+        }
+      },
+      "name": "Filter: Skip Drafts & Bots",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [470, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{$json[\"pull_request\"][\"user\"][\"type\"]}}",
+              "operation": "notEqual",
+              "value2": "Bot"
+            }
+          ]
+        }
+      },
+      "name": "Filter: Skip Bot Authors",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [690, 300]
+    },
+    {
+      "parameters": {
+        "url": "=http://localhost:8080/review",
+        "method": "POST",
+        "sendBody": true,
+        "contentType": "json",
+        "body": {
+          "repo": "={{$json[\"repository\"][\"full_name\"]}}",
+          "pr": "={{$json[\"number\"]}}",
+          "dry_run": false
+        },
+        "options": {
+          "retry": {
+            "enabled": true,
+            "maxRetries": 3,
+            "waitBetweenTries": 2000,
+            "backoffMultiplier": 2
+          },
+          "timeout": 30000
+        }
+      },
+      "name": "Call CodeBunny Review API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 3,
+      "position": [910, 300]
+    },
+    {
+      "parameters": {
+        "values": {
+          "string": [
+            {
+              "name": "status",
+              "value": "={{$json[\"status\"]}}"
+            },
+            {
+              "name": "comments",
+              "value": "={{$json[\"comments\"]}}"
+            }
+          ]
+        }
+      },
+      "name": "Log Result",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 1,
+      "position": [1130, 300]
+    }
+  ],
+  "connections": {
+    "GitHub Webhook": {
+      "main": [
+        [{ "node": "Filter: Skip Drafts & Bots", "type": "main", "index": 0 }]
+      ]
+    },
+    "Filter: Skip Drafts & Bots": {
+      "main": [
+        [{ "node": "Filter: Skip Bot Authors", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Filter: Skip Bot Authors": {
+      "main": [
+        [{ "node": "Call CodeBunny Review API", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "Call CodeBunny Review API": {
+      "main": [
+        [{ "node": "Log Result", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": ["codebunny", "github"],
+  "meta": {
+    "templateCredsSetupCompleted": true
+  }
+}
